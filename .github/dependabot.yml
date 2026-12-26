@@ -12,8 +12,3 @@ updates:
     schedule:
       interval: weekly
     open-pull-requests-limit: 5
-  - package-ecosystem: bundler
-    directory: /mobile
-    schedule:
-      interval: weekly
-    open-pull-requests-limit: 3
