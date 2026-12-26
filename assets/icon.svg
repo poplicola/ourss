@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <title>Ourss</title>
+  <rect id="background" width="1024" height="1024" fill="#FAFAF7"/>
+  <g id="mark">
+    <circle cx="512" cy="512" r="280" fill="none" stroke="#0B0B0F" stroke-width="96"/>
+    <g fill="none" stroke="#2F6DF6" stroke-width="40" stroke-linecap="round">
+      <path d="M 430 493 A 92 92 0 0 1 522 585"/>
+      <path d="M 430 405 A 180 180 0 0 1 610 585"/>
+    </g>
+    <circle cx="430" cy="585" r="27" fill="#2F6DF6"/>
+  </g>
+</svg>

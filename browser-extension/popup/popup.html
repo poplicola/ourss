@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>ourss Feed Subscriber</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <div class="container">
+    <!-- Header -->
+    <div class="header">
+      <h1>ourss</h1>
+      <button id="settingsBtn" class="icon-btn" title="Settings">⚙️</button>
+    </div>
+
+    <!-- Not Configured State -->
+    <div id="notConfigured" class="state hidden">
+      <div class="message">
+        <p>⚠️ Extension not configured</p>
+        <p class="small">Click settings to configure your ourss instance</p>
+      </div>
+      <button id="openSettingsBtn" class="btn btn-primary">Open Settings</button>
+    </div>
+
+    <!-- Loading State -->
+    <div id="loading" class="state hidden">
+      <div class="spinner"></div>
+      <p>Detecting feeds...</p>
+    </div>
+
+    <!-- No Feeds State -->
+    <div id="noFeeds" class="state hidden">
+      <div class="message">
+        <p>📭 No RSS feeds detected</p>
+        <p class="small">This page doesn't have any RSS/Atom feeds</p>
+      </div>
+    </div>
+
+    <!-- Feeds Detected State -->
+    <div id="feedsDetected" class="state hidden">
+      <div class="feeds-list" id="feedsList"></div>
+
+      <div class="status" id="status"></div>
+    </div>
+  </div>
+
+  <script src="popup.js"></script>
+</body>
+</html>

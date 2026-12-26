@@ -1,0 +1,105 @@
+/* CSS owns web insets. The iOS native bar adds its occupied height to the
+   system bottom inset, so it must never also receive our web bar allowance. */
+:root {
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --mobile-header-height: 3rem;
+  --mobile-tab-height: 3.5rem;
+}
+.app-shell { padding-left: env(safe-area-inset-left, 0px); padding-right: env(safe-area-inset-right, 0px); }
+.app-content {
+  padding-top: calc(var(--mobile-header-height) + var(--safe-top));
+  padding-bottom: calc(var(--mobile-tab-height) + var(--safe-bottom));
+  scroll-padding-top: 12px;
+  scroll-padding-bottom: 20px;
+}
+.native-tabs .app-content { padding-bottom: var(--safe-bottom); }
+.mobile-tab-bar {
+  background: var(--paper);
+  border-top: 1px solid var(--rule-soft);
+}
+.mobile-tab-row {
+  height: var(--mobile-tab-height);
+}
+.mobile-tab {
+  position: relative;
+  font-family: var(--font-mono);
+  color: var(--ink-muted);
+  min-height: 44px;
+  -webkit-tap-highlight-color: transparent;
+  transition: color 120ms ease, background-color 120ms ease;
+}
+.mobile-tab::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 28px;
+  height: 2px;
+  background: var(--ink);
+  opacity: 0;
+  transition: opacity 120ms ease;
+  pointer-events: none;
+}
+.mobile-tab span {
+  font-size: 10px;
+  font-weight: 500;
+  line-height: 1.15;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.mobile-tab:hover:not([aria-current]) { color: var(--ink-secondary); }
+.mobile-tab[aria-current] { color: var(--ink); }
+.mobile-tab[aria-current]::before { opacity: 1; }
+.mobile-tab[aria-current] span { font-weight: 600; }
+.mobile-tab:active { background: var(--paper-sunken); }
+.dark .mobile-tab:active { background: var(--paper-hover); }
+
+/* Compact-height phone landscape (e.g. 844x390): reclaim vertical budget so paged Read rows never clip. */
+@media (max-width: 1023px) and (max-height: 500px) {
+  :root {
+    --mobile-header-height: 2.25rem;
+    --mobile-tab-height: 2.375rem;
+  }
+  .app-content {
+    padding-top: calc(var(--mobile-header-height) + 1px + var(--safe-top));
+    padding-bottom: calc(var(--mobile-tab-height) + 1px + var(--safe-bottom));
+  }
+  .native-tabs .app-content {
+    padding-bottom: var(--safe-bottom);
+  }
+  .mobile-tab {
+    flex-direction: row;
+    min-height: 38px;
+    padding-block: 0;
+    gap: 5px;
+  }
+  .mobile-tab svg {
+    width: 15px;
+    height: 15px;
+  }
+  .mobile-tab span {
+    font-size: 10px;
+    line-height: 1;
+  }
+}
+
+@media (min-width: 1024px) {
+  .app-shell { padding-top: var(--safe-top); padding-bottom: var(--safe-bottom); }
+  .app-content { padding-top: 0; padding-bottom: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .app-shell *, .app-shell *::before, .app-shell *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; }
+}
+
+/* UIKit text style lets rem-based controls follow the iOS preferred text size. */
+html.native-ios { font: -apple-system-body; }
+.native-ios body { font-size: 1rem; }
+
+.auth-shell {
+  padding-top: var(--safe-top);
+  padding-bottom: var(--safe-bottom);
+  padding-left: env(safe-area-inset-left, 0px);
+  padding-right: env(safe-area-inset-right, 0px);
+}

@@ -1,0 +1,100 @@
+name: Server checks
+on:
+  workflow_call:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - run: python3 deploy/test-operator.py
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+        env:
+          PUPPETEER_SKIP_DOWNLOAD: 'true'
+      - run: npm run prisma:generate --workspace=backend && npm run build
+      - run: node backend/tests/distribution.mjs
+      - run: node backend/tests/engagement.mjs
+      - run: node backend/tests/epub-export.mjs
+      - run: node backend/tests/onboarding-retention.mjs
+      - run: node backend/tests/thread-notification-balance.mjs
+      - run: node backend/tests/rich-discovery.mjs
+      - run: node backend/tests/share-link.mjs
+      - run: node --test backend/tests/safeFetch.cjs
+      - run: node --test backend/tests/dependency-compatibility.cjs scripts/dependency-audit.test.mjs
+      - run: npx tsx --test frontend/tests/community.test.ts frontend/tests/native-links.test.ts
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+      - name: Build candidate image
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: .
+          load: true
+          tags: ourss:smoke
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: Fresh install and recovery smoke test
+        run: ./deploy/smoke.sh
+  browser:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+        env:
+          PUPPETEER_SKIP_DOWNLOAD: 'true'
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.cache/puppeteer
+          key: ${{ runner.os }}-puppeteer-${{ hashFiles('package-lock.json') }}
+      - run: npx puppeteer browsers install chrome
+      - name: Browser, offline, and moderation fixtures
+        shell: bash
+        run: |
+          npm run dev --workspace=frontend -- --host 127.0.0.1 --port 5174 --strictPort > /tmp/ourss-vite.log 2>&1 &
+          vite_pid=$!
+          trap 'kill "$vite_pid" 2>/dev/null || true' EXIT
+          for attempt in {1..60}; do
+            if curl -fsS http://127.0.0.1:5174/login >/dev/null; then break; fi
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:5174/login >/dev/null
+          export CHROME_PATH="$(node --input-type=module -e "import puppeteer from 'puppeteer'; console.log(await puppeteer.executablePath())")"
+          FRONTEND_URL=http://127.0.0.1:5174 node frontend/tests/browser-smoke.cjs
+          FRONTEND_URL=http://127.0.0.1:5174/login node frontend/tests/offline-smoke.cjs
+          FRONTEND_URL=http://127.0.0.1:5174 node frontend/tests/moderation-smoke.cjs
+          FRONTEND_URL=http://127.0.0.1:5174 node frontend/tests/navigation-smoke.cjs
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: failure()
+        with:
+          name: browser-fixture-server-log
+          path: /tmp/ourss-vite.log
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+      - name: Audit production dependencies
+        id: audit
+        # npm uses exit 1 for advisories as well as registry errors. The report
+        # checker below distinguishes them; no registry failure is hidden.
+        run: npm audit --omit=dev --audit-level=high --json > dependency-audit.json
+        continue-on-error: true
+      - name: Summarize advisories and enforce public release gate
+        if: always()
+        env:
+          PUBLIC_RELEASE: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') }}
+        run: node scripts/dependency-audit.mjs dependency-audit.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: production-dependency-audit
+          path: dependency-audit.json

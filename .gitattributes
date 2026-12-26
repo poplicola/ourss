@@ -1,0 +1,2 @@
+# Keep the generated Windows Gradle launcher in its native line-ending format.
+*.bat text eol=crlf whitespace=cr-at-eol

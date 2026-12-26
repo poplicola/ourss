@@ -1,0 +1,64 @@
+name: ourss
+services:
+  app:
+    image: ${OURSS_IMAGE:-ghcr.io/poplicola/ourss:1.4.0}
+    build: .
+    init: false # tini is already the image entrypoint
+    restart: unless-stopped
+    stop_grace_period: 30s
+    ports:
+      - "${OURSS_BIND:-127.0.0.1}:${PORT:-3000}:3000"
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+      BASE_URL: ${BASE_URL:-http://localhost:3000}
+      DATABASE_URL: file:/app/data/ourss.db
+      JWT_SECRET: ${JWT_SECRET:?Run ./deploy/ourss init first}
+      INSTANCE_NAME: ${INSTANCE_NAME:-ourss Community}
+      INSTANCE_DESCRIPTION: ${INSTANCE_DESCRIPTION:-An independent reading community}
+      INSTANCE_CONTACT_EMAIL: ${INSTANCE_CONTACT_EMAIL:-}
+      INSTANCE_SUPPORT_URL: ${INSTANCE_SUPPORT_URL:-}
+      INSTANCE_PRIVACY_URL: ${INSTANCE_PRIVACY_URL:-}
+      INSTANCE_RULES_URL: ${INSTANCE_RULES_URL:-}
+      CONTENT_FILTER_TERMS: ${CONTENT_FILTER_TERMS:-}
+      # Existing registration requires a valid invite even when this is true.
+      ALLOW_REGISTRATION: ${ALLOW_REGISTRATION:-true}
+      MAX_USERS: ${MAX_USERS:-0}
+      CORS_ORIGIN: ${CORS_ORIGIN:-}
+      # Caddy reaches the app from the private Compose bridge. Keep host bind loopback.
+      TRUST_PROXY: ${TRUST_PROXY:-loopback,uniquelocal}
+      FEATURES: ${FEATURES:-social,export}
+      DIGEST_ENABLED: ${DIGEST_ENABLED:-false}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      RESEND_API_KEY: ${RESEND_API_KEY:-}
+      POSTMARK_SERVER_TOKEN: ${POSTMARK_SERVER_TOKEN:-}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_FROM: ${SMTP_FROM:-}
+      DEFAULT_FROM_EMAIL: ${DEFAULT_FROM_EMAIL:-ourss@example.invalid}
+      DEFAULT_FROM_NAME: ${DEFAULT_FROM_NAME:-ourss}
+      FEED_POLL_INTERVAL_MINUTES: ${FEED_POLL_INTERVAL_MINUTES:-30}
+      CONCURRENT_FEED_FETCHES: ${CONCURRENT_FEED_FETCHES:-5}
+      APNS_KEY_BASE64: ${APNS_KEY_BASE64:-}
+      APNS_KEY_PATH: ${APNS_KEY_PATH:-}
+      APNS_KEY_ID: ${APNS_KEY_ID:-}
+      APNS_TEAM_ID: ${APNS_TEAM_ID:-}
+      APNS_BUNDLE_ID: ${APNS_BUNDLE_ID:-}
+      APNS_PRODUCTION: ${APNS_PRODUCTION:-}
+      DEMO_MODE: ${DEMO_MODE:-false}
+    volumes:
+      - data:/app/data
+      - uploads:/app/backend/uploads
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: '3'
+volumes:
+  data:
+  uploads:

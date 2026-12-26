@@ -1,0 +1,201 @@
+#!/usr/bin/env bash
+# Portable operator commands. Run from a checked-out, reviewed release.
+set -euo pipefail
+ROOT=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
+cd "$ROOT"
+COMPOSE=(docker compose)
+# Keep the same project/volumes for HTTP and HTTPS operation.
+if [ -f .ourss-https ]; then COMPOSE+=(-f docker-compose.yml -f deploy/compose.https.yml); fi
+fail() { echo "Error: $*" >&2; exit 1; }
+require_config() { [ -f .env ] || fail 'Run ./deploy/ourss init first.'; }
+BACKUP_RESTART_NEEDED=false
+restart_after_backup_failure() {
+  if [ "$BACKUP_RESTART_NEEDED" = true ]; then "${COMPOSE[@]}" start app >&2 || true; fi
+}
+backup() {
+  require_config
+  local stamp dir was_running
+  stamp=$(date -u +%Y%m%dT%H%M%SZ)
+  dir="$ROOT/backups/$stamp-$$"
+  umask 077
+  mkdir -p "$dir"
+  cp .env "$dir/environment.env"
+  cp docker-compose.yml "$dir/compose.yml"
+  if [ -f .ourss-https ]; then touch "$dir/https-enabled"; fi
+  "${COMPOSE[@]}" config --images > "$dir/images.txt"
+  "${COMPOSE[@]}" images -q app > "$dir/local-image-id.txt"
+  was_running=$("${COMPOSE[@]}" ps --status running -q app)
+  # Stop writes to keep the SQLite database and uploads in the same snapshot.
+  if [ -n "$was_running" ]; then BACKUP_RESTART_NEEDED=true; fi
+  trap restart_after_backup_failure EXIT
+  "${COMPOSE[@]}" stop app
+  "${COMPOSE[@]}" run --rm --no-deps -T --entrypoint sh app -ec \
+    'test "$(sqlite3 /app/data/ourss.db "PRAGMA integrity_check;")" = ok; tar -C /app -czf - data backend/uploads' > "$dir/data.tar.gz"
+  [ -s "$dir/data.tar.gz" ] || fail 'Backup archive is empty.'
+  if [ -n "$was_running" ]; then "${COMPOSE[@]}" start app >&2; fi
+  BACKUP_RESTART_NEEDED=false
+  trap - EXIT
+  touch "$dir/complete"
+  echo "$dir"
+}
+DEFAULT_IMAGE=ghcr.io/poplicola/ourss:1.4.0
+extract_https_domain() {
+  local url=$1
+  if [[ "$url" =~ ^https://([a-zA-Z0-9.-]+)$ ]]; then
+    local host=${BASH_REMATCH[1]}
+    if [ "$host" != "localhost" ] && ! [[ "$host" =~ ^[0-9.]+$ ]]; then
+      printf '%s' "$host"
+    fi
+  fi
+}
+write_env() {
+  local base_url=$1 image=$2 instance_name=$3 contact_email=${4:-}
+  local domain secret escaped_name
+  [ ! -f .env ] || fail '.env already exists; refusing to replace it.'
+  [[ "$base_url" =~ ^https?://[a-zA-Z0-9.:-]+$ ]] || fail 'Use an http(s) origin without a trailing slash, path, or credentials.'
+  [[ "$image" =~ ^[a-zA-Z0-9._/@:-]+$ ]] || fail 'Invalid container image reference.'
+  if [ -n "$contact_email" ]; then
+    [[ "$contact_email" =~ ^[^[:space:]@]+@[^[:space:]@]+\.[^[:space:]@]+$ ]] || fail 'Enter a valid contact email address.'
+  fi
+  command -v openssl >/dev/null || fail 'Install openssl first.'
+  domain=$(extract_https_domain "$base_url" || true)
+  escaped_name=${instance_name//\'/\'\\\'\'}
+  umask 077
+  secret=$(openssl rand -hex 32)
+  {
+    printf 'OURSS_IMAGE=%s\n' "$image"
+    printf 'BASE_URL=%s\n' "$base_url"
+    printf "INSTANCE_NAME='%s'\n" "$escaped_name"
+    printf 'JWT_SECRET=%s\n' "$secret"
+    printf 'ALLOW_REGISTRATION=true\n'
+    printf 'DIGEST_ENABLED=false\n'
+    printf 'FEATURES=social,export\n'
+    if [ -n "$domain" ]; then
+      printf 'OURSS_DOMAIN=%s\n' "$domain"
+    fi
+    if [ -n "$contact_email" ] && [[ "$base_url" == https://* ]]; then
+      printf 'INSTANCE_CONTACT_EMAIL=%s\n' "$contact_email"
+      printf 'INSTANCE_SUPPORT_URL=%s/support\n' "$base_url"
+      printf 'INSTANCE_PRIVACY_URL=%s/privacy\n' "$base_url"
+      printf 'INSTANCE_RULES_URL=%s/rules\n' "$base_url"
+      printf 'CONTENT_FILTER_TERMS=csam,child sexual abuse,non-consensual intimate\n'
+    elif [[ "$base_url" == https://* ]]; then
+      printf '\n# iOS App Store support: uncomment and set your email so the official iOS app can connect.\n'
+      printf '# INSTANCE_CONTACT_EMAIL=you@%s\n' "${domain:-example.org}"
+      printf '# INSTANCE_SUPPORT_URL=%s/support\n' "$base_url"
+      printf '# INSTANCE_PRIVACY_URL=%s/privacy\n' "$base_url"
+      printf '# INSTANCE_RULES_URL=%s/rules\n' "$base_url"
+      printf '# CONTENT_FILTER_TERMS=csam,child sexual abuse,non-consensual intimate\n'
+    fi
+  } > .env
+}
+case "${1:-help}" in
+  init)
+    base_url=${2:-http://localhost:3000}
+    image=${3:-$DEFAULT_IMAGE}
+    contact_email=${4:-${OURSS_CONTACT_EMAIL:-}}
+    write_env "$base_url" "$image" "${OURSS_INSTANCE_NAME:-ourss Community}" "$contact_email"
+    echo 'Created private .env. Next: run ./deploy/ourss start (or ./deploy/ourss https for automatic TLS), then ./deploy/ourss admin.'
+    ;;
+  setup)
+    [ ! -f .env ] || fail '.env already exists. Edit .env directly or remove it before running setup.'
+    command -v docker >/dev/null || fail 'Install Docker Engine with Compose v2 first: https://docs.docker.com/engine/install/'
+    docker compose version >/dev/null 2>&1 || fail 'Docker Compose v2 is required (`docker compose`).'
+    command -v openssl >/dev/null || fail 'Install openssl first.'
+    printf 'Community name [ourss Community]: '
+    read -r input_name
+    input_name=${input_name:-ourss Community}
+    printf 'Public URL (e.g. https://reading.example.org) [http://localhost:3000]: '
+    read -r input_url
+    input_url=${input_url:-http://localhost:3000}
+    input_url=${input_url%/}
+    input_contact=''
+    enable_https=no
+    if [[ "$input_url" == https://* ]]; then
+      printf 'Operator contact email (enables the iOS App Store app; leave blank to skip): '
+      read -r input_contact
+      if [ -n "$(extract_https_domain "$input_url" || true)" ]; then
+        printf 'Enable built-in automatic HTTPS via Caddy (needs DNS pointed here and ports 80/443 open)? [Y/n]: '
+        read -r ans
+        case "${ans:-Y}" in [Yy]*) enable_https=yes ;; esac
+      fi
+    fi
+    write_env "$input_url" "${OURSS_IMAGE:-$DEFAULT_IMAGE}" "$input_name" "$input_contact"
+    echo 'Pulling ourss container image...'
+    "${COMPOSE[@]}" pull app
+    if [ "$enable_https" = yes ]; then
+      touch .ourss-https
+      COMPOSE=(docker compose -f docker-compose.yml -f deploy/compose.https.yml)
+    fi
+    echo 'Starting ourss...'
+    "${COMPOSE[@]}" up -d --no-build --wait --wait-timeout 180
+    echo 'Create your first administrator account:'
+    "${COMPOSE[@]}" exec app node deploy/bootstrap-admin.cjs
+    echo
+    echo "ourss is running at $input_url"
+    echo 'Sign in, open Admin -> Invitations, and generate invite codes for your members.'
+    ;;
+  build) require_config; "${COMPOSE[@]}" build app; "${COMPOSE[@]}" up -d --wait --wait-timeout 180 ;;
+  start) require_config; "${COMPOSE[@]}" pull app; "${COMPOSE[@]}" up -d --no-build --wait --wait-timeout 180 ;;
+  https)
+    require_config
+    grep -Eq '^OURSS_DOMAIN=[a-zA-Z0-9.-]+$' .env || fail 'Set OURSS_DOMAIN=reading.example.org in .env first; BASE_URL must use the matching https origin.'
+    touch .ourss-https
+    docker compose -f docker-compose.yml -f deploy/compose.https.yml up -d --no-build --wait --wait-timeout 180
+    ;;
+  admin) require_config; "${COMPOSE[@]}" exec app node deploy/bootstrap-admin.cjs ;;
+  status) require_config; "${COMPOSE[@]}" ps ;;
+  logs) require_config; "${COMPOSE[@]}" logs --tail 100 -f app ;;
+  backup) backup ;;
+  update)
+    require_config
+    image=${2:-}
+    [[ "$image" =~ ^[a-zA-Z0-9._/-]+(@sha256:[a-f0-9]{64}|:[a-zA-Z0-9._-]+)$ ]] || fail 'Pass an explicit image version or digest.'
+    [[ "$image" != *:latest ]] || fail 'Use a versioned image or digest, not latest.'
+    docker pull "$image"
+    backup
+    # Do not automatically roll back schema migrations. Preserve the old image + snapshot.
+    previous=$(sed -n 's/^OURSS_IMAGE=//p' .env)
+    tmp=$(mktemp "$ROOT/.env.update.XXXXXX")
+    chmod 600 "$tmp"
+    sed '/^OURSS_IMAGE=/d' .env > "$tmp"
+    printf 'OURSS_IMAGE=%s\n' "$image" >> "$tmp"
+    mv "$tmp" .env
+    if ! "${COMPOSE[@]}" up -d --no-build --wait --wait-timeout 180; then
+      echo "Update failed. Previous image: $previous. Use the recorded pre-update backup and restore instructions; do not run old code against a migrated database." >&2
+      exit 1
+    fi
+    ;;
+  restore)
+    require_config
+    archive=${2:-}
+    [ -f "$archive/complete" ] && [ -s "$archive/data.tar.gz" ] && [ -f "$archive/environment.env" ] || fail 'Pass a complete backup directory.'
+    [ "${3:-}" = --replace-current-data ] || fail 'Restore replaces current database and uploads. Take a backup first, then pass --replace-current-data.'
+    archive=$(CDPATH='' cd -- "$archive" && pwd)
+    # Only restore operator-created archives you trust. Preserve a pre-restore snapshot.
+    if "${COMPOSE[@]}" run --rm --no-deps -T --entrypoint sh app -c 'test -f /app/data/ourss.db'; then backup; fi
+    "${COMPOSE[@]}" stop app
+    cp "$archive/environment.env" .env
+    chmod 600 .env
+    if [ -f "$archive/https-enabled" ]; then touch .ourss-https; else rm -f .ourss-https; fi
+    COMPOSE=(docker compose)
+    if [ -f .ourss-https ]; then COMPOSE+=(-f docker-compose.yml -f deploy/compose.https.yml); fi
+    "${COMPOSE[@]}" run --rm --no-deps -T --entrypoint sh app -ec \
+      'find /app/data /app/backend/uploads -mindepth 1 -delete; tar -C /app -xzf -; test "$(sqlite3 /app/data/ourss.db "PRAGMA integrity_check;")" = ok' < "$archive/data.tar.gz"
+    "${COMPOSE[@]}" up -d --no-build --wait --wait-timeout 180
+    ;;
+  *) cat <<'HELP'
+ourss operator commands (Docker Compose v2 and openssl required):
+  setup                                                Guided install: configure, pull, start, HTTPS, admin
+  init [https://reading.example.org] [image] [email]   Generate private .env config
+  start                                                Pull image and start
+  https                                                Enable automatic HTTPS (Caddy)
+  build                                                Build from local source and start
+  admin                                                Create first administrator
+  status | logs                                        Inspect service
+  backup                                               Snapshot database, uploads, config
+  update image:version                                 Back up, upgrade, check readiness
+  restore backup-directory --replace-current-data      Restore trusted snapshot
+HELP
+    ;;
+esac

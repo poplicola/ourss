@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>ourss Extension Settings</title>
+  <link rel="stylesheet" href="options.css">
+</head>
+<body>
+  <div class="container">
+    <header>
+      <h1>ourss Extension Settings</h1>
+      <p class="subtitle">Configure your ourss instance connection</p>
+    </header>
+
+    <main>
+      <form id="settingsForm">
+        <div class="form-group">
+          <label for="serverUrl">ourss Server URL</label>
+          <input
+            type="url"
+            id="serverUrl"
+            placeholder="https://your-ourss-instance.com"
+            required
+          />
+          <p class="help-text">Enter the full URL of your ourss instance (including https://)</p>
+        </div>
+
+        <div class="form-group">
+          <label for="authToken">Authentication Token</label>
+          <textarea
+            id="authToken"
+            rows="3"
+            placeholder="Paste your authentication token here"
+            required
+          ></textarea>
+          <p class="help-text">
+            Get your token from ourss Settings → Browser Extension section
+          </p>
+        </div>
+
+        <div class="form-actions">
+          <button type="submit" class="btn btn-primary" id="saveBtn">
+            Save Settings
+          </button>
+          <button type="button" class="btn btn-secondary" id="testBtn">
+            Test Connection
+          </button>
+        </div>
+      </form>
+
+      <div id="status" class="status hidden"></div>
+
+      <div class="info-section">
+        <h2>How to get your authentication token</h2>
+        <ol>
+          <li>Open your ourss instance in your browser</li>
+          <li>Go to Settings (click your avatar → Settings)</li>
+          <li>Find the "Browser Extension" section</li>
+          <li>Copy your authentication token</li>
+          <li>Paste it in the field above</li>
+        </ol>
+      </div>
+    </main>
+  </div>
+
+  <script src="options.js"></script>
+</body>
+</html>

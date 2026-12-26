@@ -1,0 +1,45 @@
+name: Bug report
+description: Report something broken in ourss (web, server, or mobile app)
+labels: ["bug"]
+body:
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: Describe the bug and what you expected to happen instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open...
+        2. Click...
+        3. See error...
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: ourss version or image tag
+      placeholder: e.g. ghcr.io/poplicola/ourss:1.4.0, or iOS 1.4.0
+    validations:
+      required: true
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Where did this happen?
+      options:
+        - Web reader (desktop)
+        - Web reader (mobile browser)
+        - iOS app (iPhone / iPad)
+        - Self-hosted server / Docker
+        - Browser extension
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs or screenshots (optional)
+      description: Remove passwords, JWTs, or private URLs before pasting.

@@ -1,0 +1,19 @@
+# Signing materials and generated products
+*.jks
+*.keystore
+*.p12
+*.mobileprovision
+*.p8
+*.ipa
+*.aab
+*.apk
+.env*
+!.env.example
+credentials/
+artifacts/
+.bundle/
+vendor/
+fastlane/report.xml
+fastlane/Preview.html
+fastlane/screenshots/
+fastlane/test_output/

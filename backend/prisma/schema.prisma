@@ -1,0 +1,619 @@
+// Prisma schema for ourss
+// Distribution v1 supports SQLite; other providers need separate tested migrations.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite" // Can be changed to "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id        String   @id @default(uuid())
+  username  String   @unique
+  email     String   @unique
+  password  String   // bcrypt hashed
+  displayName String?
+  bio       String?
+  avatar    String?
+  role      String   @default("user")  // "user" or "admin"
+  isAdmin   Boolean  @default(false)   // Quick admin check
+  articlesReadCount Int @default(0)    // Track articles read for onboarding
+  firstLoginAt DateTime?
+  hasSeenWelcomeTour Boolean @default(false) // Track if user has seen the welcome tour
+  hasSeenMastodonFeature Boolean @default(false) // Track if user has seen the Mastodon feature announcement
+  pushToken String?  // APNs device token for push notifications
+  colorTheme String @default("default") // Color theme preference: "default" or "fizzy"
+
+  // Mastodon integration
+  mastodonInstance     String?   // e.g., "mastodon.social"
+  mastodonAccessToken  String?   // OAuth access token
+  mastodonAutoPost     Boolean   @default(false)
+
+  // Sharing preferences
+  defaultPublicShares  Boolean   @default(false) // Default the "Make public" checkbox when sharing
+
+  // Onboarding, return moment & optional email preferences
+  lastFriendsVisitAt         DateTime?
+  onboardingStepSent         Int       @default(0) // 0=none, 1=day0 welcome, 2=day3 nudge/skip, 3=day10 done
+  onboardingLastEmailAt      DateTime?
+  emailActivityNotifications Boolean   @default(true)
+  emailActivityFrequency     String    @default("batched") // "immediate" | "batched" | "daily" | "off"
+  lastActivityEmailAt        DateTime?
+  emailOnboarding            Boolean   @default(true)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  suspended Boolean @default(false)
+  tokenVersion Int @default(0)
+  sessions DeviceSession[]
+
+  // Relations
+  subscriptions Subscription[]
+  readArticles  ReadArticle[]
+  likes         Like[]
+  comments      Comment[]
+  shares        Share[]
+  articleSubscriptions ArticleSubscription[]
+
+  // Friendships (following)
+  following     Friendship[] @relation("Follower")
+  followers     Friendship[] @relation("Following")
+
+  // Notifications
+  notifications     Notification[] @relation("NotificationUser")
+  sentNotifications Notification[] @relation("NotificationFromUser")
+
+  // Digests
+  digests               Digest[]
+  digestPreferences     UserDigestPreferences?
+
+  // Invite codes
+  createdInviteCodes InviteCode[] @relation("InviteCodeCreator")
+  usedInviteCode     InviteCode?  @relation("InviteCodeUser")
+
+  // Password reset tokens
+  passwordResetTokens PasswordResetToken[]
+
+  // Collaborative posts
+  collaborativePostAuthors  CollaborativePostAuthor[]
+  collaborativePostSections CollaborativePostSection[]
+
+  // Announcements
+  createdAnnouncements    Announcement[]
+  announcementDismissals  AnnouncementDismissal[]
+
+  // Saved search lenses
+  savedLenses SavedLens[]
+  pinnedLensArticles PinnedLensArticle[]
+
+  @@index([suspended])
+  @@map("users")
+}
+
+model PasswordResetToken {
+  id        String   @id @default(uuid())
+  userId    String
+  token     String   @unique // Random token for reset link
+  expiresAt DateTime // Token expiration (24 hours)
+  used      Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("password_reset_tokens")
+}
+
+model Feed {
+  id          String   @id @default(uuid())
+  url         String   @unique
+  title       String
+  description String?
+  siteUrl     String?
+  imageUrl    String?
+  lastFetchedAt DateTime?
+  lastSuccessAt DateTime?
+  fetchError  String?
+  etag         String?   // Conditional GET: last ETag the server sent
+  lastModified String?   // Conditional GET: last Last-Modified the server sent
+  failCount    Int       @default(0) // Consecutive fetch failures (drives backoff)
+  nextFetchAt  DateTime? // Skip polling until this time (set on failure, cleared on success)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  // Relations
+  articles      Article[]
+  subscriptions Subscription[]
+  blogrollEdges BlogrollEdge[]
+
+  @@index([nextFetchAt])
+  @@map("feeds")
+}
+
+model Subscription {
+  id        String   @id @default(uuid())
+  userId    String
+  feedId    String
+  title     String?  // Custom feed title (optional)
+  folderId  String?
+  cadence   String   @default("today") // "today" | "lens" | "digest"
+  createdAt DateTime @default(now())
+
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  feed   Feed   @relation(fields: [feedId], references: [id], onDelete: Cascade)
+  folder Folder? @relation(fields: [folderId], references: [id], onDelete: SetNull)
+
+  @@unique([userId, feedId])
+  @@index([feedId])
+  @@index([userId, folderId])
+  @@map("subscriptions")
+}
+
+model Folder {
+  id        String   @id @default(uuid())
+  userId    String
+  name      String
+  parentId  String?
+  createdAt DateTime @default(now())
+
+  subscriptions Subscription[]
+  parent        Folder?  @relation("FolderHierarchy", fields: [parentId], references: [id], onDelete: Cascade)
+  children      Folder[] @relation("FolderHierarchy")
+
+  @@unique([userId, name, parentId])
+  @@map("folders")
+}
+
+model Article {
+  id          String   @id @default(uuid())
+  feedId      String
+  guid        String   // Unique identifier from feed
+  title       String
+  content     String   // Full article content (HTML)
+  excerpt     String?  // Summary/description
+  author      String?
+  url         String   // Original article URL
+  imageUrl    String?
+  publishedAt DateTime?
+  createdAt   DateTime @default(now())
+  archivedAt  DateTime? // When article aged out of the active feed (Inkwell-style fade)
+  contentHash String?   // sha1(title+content+url+imageUrl); poller skips the update when unchanged
+
+  feed            Feed             @relation(fields: [feedId], references: [id], onDelete: Cascade)
+  readArticles    ReadArticle[]
+  likes           Like[]
+  comments        Comment[]
+  shares          Share[]
+  subscriptions   ArticleSubscription[]
+  collaborativePosts CollaborativePost[]
+
+  @@unique([feedId, guid])
+  @@index([publishedAt])
+  @@index([archivedAt])
+  @@index([feedId, archivedAt, publishedAt])
+  @@index([archivedAt, publishedAt])
+  @@index([archivedAt, createdAt])
+  @@map("articles")
+}
+
+model ReadArticle {
+  id        String   @id @default(uuid())
+  userId    String
+  articleId String
+  readAt    DateTime @default(now())
+
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  article Article @relation(fields: [articleId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, articleId])
+  @@index([articleId])
+  @@index([userId, readAt])
+  @@map("read_articles")
+}
+
+model Like {
+  id        String   @id @default(uuid())
+  userId    String
+  articleId String
+  likedAt   DateTime @default(now())
+
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  article Article @relation(fields: [articleId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, articleId])
+  @@index([articleId])
+  @@index([userId, likedAt])
+  @@map("likes")
+}
+
+model Comment {
+  id        String   @id @default(uuid())
+  userId    String
+  articleId String
+  content   String
+  quote     String?  // Passage of the article this comment is anchored to; null = about the whole piece
+  parentId  String?  // Set on a reply: the top-level comment it sits under (threads are one level deep)
+  links     String?  // JSON: {url, feedUrl?, title?}[]
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  user          User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  article       Article        @relation(fields: [articleId], references: [id], onDelete: Cascade)
+  parent        Comment?       @relation("CommentReplies", fields: [parentId], references: [id], onDelete: Cascade)
+  replies       Comment[]      @relation("CommentReplies")
+  notifications Notification[]
+
+  @@index([articleId, createdAt])
+  @@index([parentId])
+  @@map("comments")
+}
+
+model Share {
+  id        String   @id @default(uuid())
+  userId    String
+  articleId String
+  note      String?  // Optional sharing note
+  isPublic  Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  user          User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  article       Article        @relation(fields: [articleId], references: [id], onDelete: Cascade)
+  notifications Notification[]
+
+  @@unique([userId, articleId])
+  @@index([userId, createdAt])
+  @@index([articleId])
+  @@index([isPublic, createdAt])
+  @@index([createdAt])
+  @@map("shares")
+}
+
+model ArticleSubscription {
+  id        String   @id @default(uuid())
+  userId    String
+  articleId String
+  createdAt DateTime @default(now())
+
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  article Article @relation(fields: [articleId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, articleId])
+  @@index([articleId])
+  @@map("article_subscriptions")
+}
+
+model CollaborativePost {
+  id               String    @id @default(uuid())
+  triggerArticleId String
+  title            String
+  summary          String?
+  status           String    @default("draft") // draft, published, archived
+  isPublic         Boolean   @default(false)
+  createdAt        DateTime  @default(now())
+  publishedAt      DateTime?
+  updatedAt        DateTime  @updatedAt
+
+  triggerArticle Article                    @relation(fields: [triggerArticleId], references: [id], onDelete: Cascade)
+  authors        CollaborativePostAuthor[]
+  sections       CollaborativePostSection[]
+
+  @@index([triggerArticleId])
+  @@index([status, publishedAt])
+  @@map("collaborative_posts")
+}
+
+model CollaborativePostAuthor {
+  id       String   @id @default(uuid())
+  postId   String
+  userId   String
+  role     String   @default("contributor") // initiator, contributor
+  joinedAt DateTime @default(now())
+
+  post CollaborativePost @relation(fields: [postId], references: [id], onDelete: Cascade)
+  user User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([postId, userId])
+  @@map("collaborative_post_authors")
+}
+
+model CollaborativePostSection {
+  id        String   @id @default(uuid())
+  postId    String
+  authorId  String
+  content   String   // Markdown content
+  order     Int
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  post   CollaborativePost @relation(fields: [postId], references: [id], onDelete: Cascade)
+  author User              @relation(fields: [authorId], references: [id], onDelete: Cascade)
+
+  @@index([postId, order])
+  @@map("collaborative_post_sections")
+}
+
+model Friendship {
+  id         String   @id @default(uuid())
+  followerId String
+  followingId String
+  createdAt  DateTime @default(now())
+
+  follower  User @relation("Follower", fields: [followerId], references: [id], onDelete: Cascade)
+  following User @relation("Following", fields: [followingId], references: [id], onDelete: Cascade)
+
+  @@unique([followerId, followingId])
+  @@index([followingId])
+  @@map("friendships")
+}
+
+model Notification {
+  id         String   @id @default(uuid())
+  userId     String   // recipient
+  fromUserId String   // sender
+  type       String   // 'mention', 'share', etc.
+  shareId    String?  // related share
+  commentId  String?  // related comment
+  content    String   // notification text
+  read       Boolean  @default(false)
+  createdAt  DateTime @default(now())
+
+  user     User     @relation("NotificationUser", fields: [userId], references: [id], onDelete: Cascade)
+  fromUser User     @relation("NotificationFromUser", fields: [fromUserId], references: [id], onDelete: Cascade)
+  share    Share?   @relation(fields: [shareId], references: [id], onDelete: Cascade)
+  comment  Comment? @relation(fields: [commentId], references: [id], onDelete: Cascade)
+
+  @@index([userId, read, createdAt])
+  @@index([userId, createdAt])
+  @@index([shareId])
+  @@index([commentId])
+  @@map("notifications")
+}
+
+model Instance {
+  id          String   @id @default(uuid())
+  name        String
+  description String?
+  allowRegistration Boolean @default(true)
+  maxUsers    Int      @default(0) // 0 = unlimited
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@map("instance")
+}
+
+model Digest {
+  id             String   @id @default(uuid())
+  userId         String
+  type           String   // 'personal' or 'instance'
+  startDate      DateTime
+  endDate        DateTime
+  summary        String   // AI-generated summary
+  content        String   // Full AI-generated content (formatted markdown)
+  structuredData String?  // JSON structured data (new format)
+  metadata       String?  // JSON metadata (article count, activity stats, etc.)
+  recapItems     String?  // JSON: Reading Recap — articles that aged out unread, grouped by feed
+  createdAt      DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+  @@map("digests")
+}
+
+model UserDigestPreferences {
+  id           String   @id @default(uuid())
+  userId       String   @unique
+  enabled      Boolean  @default(true)
+  digestType   String   @default("personal") // 'personal' or 'instance'
+  emailDigests Boolean  @default(true) // Send digests via email
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("user_digest_preferences")
+}
+
+model InviteCode {
+  id          String    @id @default(uuid())
+  code        String    @unique
+  createdById String
+  usedById    String?   @unique
+  usedAt      DateTime?
+  createdAt   DateTime  @default(now())
+
+  createdBy User  @relation("InviteCodeCreator", fields: [createdById], references: [id], onDelete: Cascade)
+  usedBy    User? @relation("InviteCodeUser", fields: [usedById], references: [id], onDelete: SetNull)
+
+  @@index([code])
+  @@index([createdById])
+  @@map("invite_codes")
+}
+
+model Setting {
+  id        String   @id @default(uuid())
+  key       String   @unique
+  value     String   // Encrypted for sensitive values
+  encrypted Boolean  @default(false)
+  updatedAt DateTime @updatedAt
+
+  @@map("settings")
+}
+
+model Announcement {
+  id          String    @id @default(uuid())
+  title       String
+  content     String    // Markdown content
+  type        String    @default("modal") // "modal" or "notification"
+  priority    Int       @default(0)       // Higher = more important
+
+  // Visibility
+  isActive    Boolean   @default(true)
+  startsAt    DateTime  @default(now())
+  expiresAt   DateTime?
+
+  // Targeting
+  targetRole  String?   // null = all users, "user", "admin"
+
+  // Tracking
+  createdById String
+  createdBy   User      @relation(fields: [createdById], references: [id])
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  // User dismissals tracked separately
+  dismissals  AnnouncementDismissal[]
+
+  @@index([isActive, startsAt, expiresAt])
+  @@map("announcements")
+}
+
+model AnnouncementDismissal {
+  id             String       @id @default(uuid())
+  announcementId String
+  userId         String
+  dismissedAt    DateTime     @default(now())
+
+  announcement   Announcement @relation(fields: [announcementId], references: [id], onDelete: Cascade)
+  user           User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([announcementId, userId])
+  @@map("announcement_dismissals")
+}
+
+model DeviceSession {
+  id String @id @default(uuid())
+  userId String
+  label String
+  refreshHash String @unique
+  createdAt DateTime @default(now())
+  expiresAt DateTime
+  revokedAt DateTime?
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  @@index([userId])
+  @@map("device_sessions")
+}
+
+model UserBlock {
+  id String @id @default(uuid())
+  userId String
+  blockedUserId String
+  createdAt DateTime @default(now())
+  @@unique([userId, blockedUserId])
+  @@index([blockedUserId])
+  @@map("user_blocks")
+}
+
+model ContentReport {
+  id String @id @default(uuid())
+  reporterId String
+  targetType String
+  targetId String
+  targetUserId String
+  reason String
+  status String @default("open")
+  action String?
+  resolvedBy String?
+  note String?
+  createdAt DateTime @default(now())
+  resolvedAt DateTime?
+  @@index([status, createdAt])
+  @@map("content_reports")
+}
+
+model SavedLens {
+  id          String   @id @default(uuid())
+  userId      String
+  name        String
+  query       String
+  description String?
+  cadence     String   @default("lens") // "today" | "lens" | "digest"
+  isShared    Boolean  @default(false)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  pins PinnedLensArticle[]
+
+  @@index([userId])
+  @@index([isShared, updatedAt])
+  @@map("saved_lenses")
+}
+
+model DiscoveredSource {
+  id              String    @id @default(uuid())
+  url             String    @unique
+  feedUrl         String?
+  title           String
+  description     String?
+  siteUrl         String?
+  imageUrl        String?
+  sourceType      String    @default("footnote") // "footnote" | "blogroll" | "directory"
+  citedCount      Int       @default(1)
+  citedByJson     String?
+  sampleArticleId String?
+  cadenceLabel    String?
+  lastPostAt      DateTime?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  @@index([citedCount])
+  @@map("discovered_sources")
+}
+
+model PinnedLensArticle {
+  id          String    @id @default(uuid())
+  lensId      String
+  userId      String
+  url         String
+  domain      String
+  title       String
+  excerpt     String?
+  author      String?
+  siteName    String?
+  siteUrl     String?
+  feedUrl     String?
+  publishedAt DateTime?
+  note        String?
+  badgesJson  String?
+  createdAt   DateTime  @default(now())
+
+  lens SavedLens @relation(fields: [lensId], references: [id], onDelete: Cascade)
+  user User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([lensId, url])
+  @@index([lensId, createdAt])
+  @@map("pinned_lens_articles")
+}
+
+model BlogrollEdge {
+  id            String   @id @default(uuid())
+  sourceFeedId  String
+  targetDomain  String
+  targetUrl     String
+  targetFeedUrl String?
+  targetTitle   String?
+  edgeKind      String   @default("outlink")
+  seenCount     Int      @default(1)
+  lastSeenAt    DateTime @default(now())
+  createdAt     DateTime @default(now())
+
+  sourceFeed Feed @relation(fields: [sourceFeedId], references: [id], onDelete: Cascade)
+
+  @@unique([sourceFeedId, targetDomain])
+  @@index([targetDomain])
+  @@map("blogroll_edges")
+}
+
+model SmallWebDomain {
+  domain   String   @id
+  feedUrl  String
+  title    String?
+  source   String   @default("kagi-smallweb")
+  syncedAt DateTime @default(now())
+
+  @@map("smallweb_domains")
+}
