@@ -13,6 +13,7 @@ import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-route
 import { Toaster } from 'react-hot-toast';
 import { useAuthStore } from './store/useStore';
 import { useTheme } from './hooks/useTheme';
+import { initWebAnalytics } from './lib/analytics';
 import Login from './pages/Login';
 import Register from './pages/Register';
 import ForgotPassword from './pages/ForgotPassword';
@@ -63,6 +64,7 @@ function App() {
   }, []);
   // Applies the .dark class to <html>
   useTheme();
+  useEffect(() => { initWebAnalytics(); }, []);
 
     if (vaultError) return <main className="p-8" role="alert"><h1>Secure sign-in is unavailable</h1><p>Restart or update the app to restore secure storage. Your credentials have not been saved to browser storage.</p></main>;
   if (!hydrated) return <main className="p-8" role="status">Opening your community…</main>;

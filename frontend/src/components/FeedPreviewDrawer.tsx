@@ -19,6 +19,7 @@ import {
 import { communityAssetUrl } from '../lib/community';
 import { decodeHtmlEntities } from '../utils/decodeHtml';
 import { formatAge, stamp } from '../utils/age';
+import { getFeedHealthIssue } from '../utils/feedHealth';
 import toast from 'react-hot-toast';
 
 const CADENCE_OPTIONS: Array<{
@@ -80,6 +81,7 @@ export default function FeedPreviewDrawer() {
   const [folderId, setFolderId] = useState<string>('');
   const [initialFolderId, setInitialFolderId] = useState<string>('');
   const [saving, setSaving] = useState(false);
+  const [retryingFeed, setRetryingFeed] = useState(false);
   const [confirmDisconnect, setConfirmDisconnect] = useState(false);
   const [retryCount, setRetryCount] = useState(0);
 
@@ -219,10 +221,11 @@ export default function FeedPreviewDrawer() {
   }
 
   async function handleDisconnect() {
-    if (!token || !preview?.subscriptionId) return;
+    const subId = preview?.subscriptionId || matchedSubscription?.id;
+    if (!token || !subId) return;
     setSaving(true);
     try {
-      await feedsApi.unsubscribe(token, preview.subscriptionId);
+      await feedsApi.unsubscribe(token, subId);
       await refreshSidebarData();
       setPreview((prev) =>
         prev
@@ -236,12 +239,40 @@ export default function FeedPreviewDrawer() {
       );
       setConfirmDisconnect(false);
       toast.success('Feed disconnected');
+      if (!preview) closePreview();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Failed to disconnect feed');
     } finally {
       setSaving(false);
     }
   }
+
+  async function handleRetryFeedFetch() {
+    const targetFeedId = preview?.feedId || matchedSubscription?.feed.id;
+    if (!token || !targetFeedId) return;
+    setRetryingFeed(true);
+    try {
+      const res = await feedsApi.refresh(token, targetFeedId);
+      await refreshSidebarData();
+      setRetryCount((n) => n + 1);
+      toast.success(
+        res.articlesAdded > 0
+          ? `Feed updated · ${res.articlesAdded} new`
+          : 'Feed fetched cleanly'
+      );
+    } catch (err) {
+      await refreshSidebarData().catch(() => {});
+      toast.error(err instanceof Error ? err.message : 'Feed is still unreachable');
+    } finally {
+      setRetryingFeed(false);
+    }
+  }
+
+  const matchedSubscription =
+    (preview?.subscriptionId ? feeds.find((f) => f.id === preview.subscriptionId) : undefined) ||
+    (preview?.feedId ? feeds.find((f) => f.feed.id === preview.feedId) : undefined) ||
+    feeds.find((f) => f.feed.url === previewUrl);
+  const feedIssue = getFeedHealthIssue(matchedSubscription?.feed, { includeSingleFailure: true });
 
   function handleOpenInReader() {
     if (!preview?.feedId) return;
@@ -320,30 +351,74 @@ export default function FeedPreviewDrawer() {
 
           {!loading && error && (
             <div className="p-6 space-y-4">
+              {matchedSubscription && (
+                <div>
+                  <h2 className="text-2xl leading-tight text-ink">
+                    {decodeHtmlEntities(matchedSubscription.title || matchedSubscription.feed.title)}
+                  </h2>
+                  {feedIssue?.lastSuccessLabel && (
+                    <div className="mt-1 kicker">{feedIssue.lastSuccessLabel}</div>
+                  )}
+                </div>
+              )}
               <div className="flex items-start gap-3 p-4 border border-signal bg-surface-sunken">
                 <AlertCircle className="w-4 h-4 text-signal shrink-0 mt-0.5" />
                 <div className="min-w-0">
-                  <div className="kicker text-signal mb-1">Preview unavailable</div>
-                  <p className="text-sm text-ink-secondary break-words">{error}</p>
-                  <p className="kicker normal-case tracking-normal mt-2 truncate">{previewUrl}</p>
+                  <div className="kicker text-signal mb-1">
+                    {matchedSubscription ? `Feed not updating · ${feedIssue?.code || 'ERR'}` : 'Preview unavailable'}
+                  </div>
+                  <p className="text-sm text-ink-secondary break-words">
+                    {feedIssue?.summary || error}
+                  </p>
+                  {feedIssue?.detail && feedIssue.detail !== feedIssue.summary && (
+                    <p className="font-mono text-[11px] text-ink-muted mt-1 break-words">{feedIssue.detail}</p>
+                  )}
+                  <p className="kicker normal-case tracking-normal mt-2 break-all">{previewUrl}</p>
                 </div>
               </div>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => setRetryCount((n) => n + 1)}
-                  className="btn"
-                >
-                  Retry preview
-                </button>
-                <button
-                  type="button"
-                  onClick={handleConnect}
-                  disabled={saving}
-                  className="btn btn-ink"
-                >
-                  {saving ? 'Connecting…' : 'Connect directly'}
-                </button>
+              <div className="flex flex-wrap items-center gap-2">
+                {matchedSubscription ? (
+                  <>
+                    <button
+                      type="button"
+                      onClick={handleRetryFeedFetch}
+                      disabled={retryingFeed || saving}
+                      className="btn btn-ink"
+                    >
+                      {retryingFeed ? (
+                        <><Loader2 className="w-3.5 h-3.5 animate-spin" /> Retrying…</>
+                      ) : (
+                        'Retry fetch now'
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleDisconnect}
+                      disabled={saving || retryingFeed}
+                      className="btn btn-disconnect"
+                    >
+                      {saving ? 'Disconnecting…' : 'Disconnect'}
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => setRetryCount((n) => n + 1)}
+                      className="btn"
+                    >
+                      Retry preview
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleConnect}
+                      disabled={saving}
+                      className="btn btn-ink"
+                    >
+                      {saving ? 'Connecting…' : 'Connect directly'}
+                    </button>
+                  </>
+                )}
               </div>
             </div>
           )}
@@ -402,6 +477,31 @@ export default function FeedPreviewDrawer() {
                   <p className="mt-3 text-sm text-ink-secondary leading-relaxed">
                     {decodeHtmlEntities(preview.description)}
                   </p>
+                )}
+
+                {preview.isSubscribed && feedIssue && (
+                  <div className="mt-4 flex items-start justify-between gap-3 p-3 border border-signal bg-surface-sunken">
+                    <div className="flex items-start gap-2.5 min-w-0">
+                      <AlertCircle className="w-4 h-4 text-signal shrink-0 mt-0.5" />
+                      <div className="min-w-0">
+                        <div className="kicker text-signal">
+                          Feed not updating · {feedIssue.code}
+                        </div>
+                        <p className="text-xs text-ink-secondary mt-0.5 break-words">
+                          {feedIssue.summary}
+                          {feedIssue.lastSuccessLabel ? ` · ${feedIssue.lastSuccessLabel}` : ''}
+                        </p>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={handleRetryFeedFetch}
+                      disabled={retryingFeed}
+                      className="btn min-h-0 py-1 px-2 text-[11px] shrink-0"
+                    >
+                      {retryingFeed ? 'Retrying…' : 'Retry'}
+                    </button>
+                  </div>
                 )}
               </div>
 

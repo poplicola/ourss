@@ -179,6 +179,10 @@ export interface FeedSubscription {
     description?: string;
     siteUrl?: string;
     imageUrl?: string;
+    fetchError?: string | null;
+    failCount?: number;
+    lastSuccessAt?: string | null;
+    lastFetchedAt?: string | null;
   };
 }
 

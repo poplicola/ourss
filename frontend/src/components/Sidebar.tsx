@@ -1,6 +1,7 @@
 import { digestsAvailable } from '../lib/community';
 import { useState, useEffect } from 'react';
 import { formatAge } from '../utils/age';
+import { getFeedHealthIssue } from '../utils/feedHealth';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { ChevronRight, Pencil, Trash, RefreshCw, Sun, Moon, Check, Plus, FolderPlus, Users, BookOpen, Newspaper, Heart, Compass, SlidersHorizontal } from 'lucide-react';
 import { useAuthStore, useFeedsStore, useArticlesStore, useFoldersStore, useLensesStore, useFeedPreviewStore, useSearchFacetsStore } from '../store/useStore';
@@ -337,6 +338,7 @@ export default function Sidebar() {
     const cadenceBadge = subscription.cadence && subscription.cadence !== 'today'
       ? String(subscription.cadence).toUpperCase()
       : null;
+    const feedIssue = getFeedHealthIssue(subscription.feed);
 
     return (
       <div
@@ -354,6 +356,29 @@ export default function Sidebar() {
           <span className="flex-1 min-w-0 text-[13px] leading-snug line-clamp-2">
             {subscription.title || subscription.feed.title}
           </span>
+          {feedIssue && (
+            <span
+              role="button"
+              tabIndex={0}
+              onClick={(e) => {
+                e.stopPropagation();
+                openPreview(subscription.feed.url);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  openPreview(subscription.feed.url);
+                }
+              }}
+              className={`font-mono text-[9px] uppercase tracking-[0.06em] px-1 py-0.5 mt-[2px] border shrink-0 ${
+                isSelected ? 'border-canvas/70 text-canvas' : 'border-signal text-signal'
+              }`}
+              title={[feedIssue.summary, feedIssue.lastSuccessLabel, 'Click to inspect or retry'].filter(Boolean).join(' · ')}
+            >
+              {feedIssue.code}
+            </span>
+          )}
           {cadenceBadge && (
             <span
               className={`font-mono text-[9px] uppercase tracking-[0.06em] px-1 py-0.5 mt-[2px] border shrink-0 ${

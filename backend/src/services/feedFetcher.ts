@@ -64,6 +64,7 @@ async function fetchFaviconUrl(siteUrl: string): Promise<string | undefined> {
     try {
       const response = await safeFetch(siteUrl, {
         headers: { 'User-Agent': 'ourss RSS Reader/1.0' },
+        upgradeHttpDowngrade: true,
         timeoutMs: 5000, maxBytes: 1024 * 1024,
       });
 
@@ -246,6 +247,7 @@ export async function fetchFeedConditional(url: string, conditional: Conditional
 
   const response = await safeFetch(url, {
     headers,
+    upgradeHttpDowngrade: true,
     timeoutMs: FETCH_TIMEOUT_MS,
   });
 

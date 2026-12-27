@@ -10,6 +10,7 @@
 import { NOT_CLIP_FEED } from '../utils/clipFeed';
 import { prisma } from '../config/database';
 import { env } from '../config/env';
+import { getSetting, SETTINGS } from './settingsService';
 
 interface UmamiStats {
   pageviews: { value: number; change: number };
@@ -93,9 +94,10 @@ interface AnalyticsInsights {
  * Fetch stats from Umami API
  */
 async function getUmamiStats(days: number = 7): Promise<UmamiStats | null> {
-  const { UMAMI_API_URL, UMAMI_WEBSITE_ID } = env;
+  const { UMAMI_API_URL } = env;
+  const websiteId = await getSetting(SETTINGS.UMAMI_WEBSITE_ID);
 
-  if (!UMAMI_API_URL || !UMAMI_WEBSITE_ID) {
+  if (!UMAMI_API_URL || !websiteId) {
     console.log('Umami not configured, skipping web analytics');
     return null;
   }
@@ -105,7 +107,7 @@ async function getUmamiStats(days: number = 7): Promise<UmamiStats | null> {
     const startDate = endDate - (days * 24 * 60 * 60 * 1000);
 
     const response = await fetch(
-      `${UMAMI_API_URL}/websites/${UMAMI_WEBSITE_ID}/stats?startAt=${startDate}&endAt=${endDate}`,
+      `${UMAMI_API_URL}/websites/${websiteId}/stats?startAt=${startDate}&endAt=${endDate}`,
       {
         headers: {
           'Accept': 'application/json',
@@ -129,9 +131,10 @@ async function getUmamiStats(days: number = 7): Promise<UmamiStats | null> {
  * Fetch metrics (pages, events) from Umami
  */
 async function getUmamiMetrics(type: 'url' | 'event', days: number = 7): Promise<UmamiMetric[]> {
-  const { UMAMI_API_URL, UMAMI_WEBSITE_ID } = env;
+  const { UMAMI_API_URL } = env;
+  const websiteId = await getSetting(SETTINGS.UMAMI_WEBSITE_ID);
 
-  if (!UMAMI_API_URL || !UMAMI_WEBSITE_ID) {
+  if (!UMAMI_API_URL || !websiteId) {
     return [];
   }
 
@@ -140,7 +143,7 @@ async function getUmamiMetrics(type: 'url' | 'event', days: number = 7): Promise
     const startDate = endDate - (days * 24 * 60 * 60 * 1000);
 
     const response = await fetch(
-      `${UMAMI_API_URL}/websites/${UMAMI_WEBSITE_ID}/metrics?startAt=${startDate}&endAt=${endDate}&type=${type}`,
+      `${UMAMI_API_URL}/websites/${websiteId}/metrics?startAt=${startDate}&endAt=${endDate}&type=${type}`,
       {
         headers: {
           'Accept': 'application/json',

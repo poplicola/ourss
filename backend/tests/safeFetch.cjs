@@ -2,6 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const dns = require('node:dns/promises');
 const http = require('node:http');
+const https = require('node:https');
 const { EventEmitter } = require('node:events');
 const { PassThrough } = require('node:stream');
 const { gzipSync } = require('node:zlib');
@@ -99,4 +100,53 @@ test('RSS parsing does not resolve external XML entities', async t => {
   const xml = '<?xml version="1.0"?><!DOCTYPE rss [<!ENTITY xxe SYSTEM "http://169.254.169.254/latest/meta-data/">]><rss version="2.0"><channel><title>&xxe;</title><link>https://example.org</link><description>Test</description></channel></rss>';
   await assert.rejects(new Parser().parseString(xml), /Invalid character entity/);
   assert.equal(requests, 0);
+});
+
+test('HTTPS downgrade redirects are rejected by default and upgraded to HTTPS when opted in', async t => {
+  t.mock.method(dns, 'lookup', async () => [{ address: '1.1.1.1', family: 4 }]);
+  const httpsCalls = [];
+  t.mock.method(https, 'request', (url, options, callback) => {
+    httpsCalls.push(url.toString());
+    const req = new EventEmitter();
+    req.destroy = error => { if (error) req.emit('error', error); req.emit('close'); };
+    req.end = () => process.nextTick(() => {
+      const res = new PassThrough();
+      if (url.toString() === 'https://feeds.example/old') {
+        res.statusCode = 302;
+        res.statusMessage = 'Found';
+        res.headers = { location: 'http://feeds.example/new' };
+        callback(res);
+        res.end('');
+      } else if (url.toString() === 'https://feeds.example/self') {
+        res.statusCode = 302;
+        res.statusMessage = 'Found';
+        res.headers = { location: 'http://feeds.example/self' };
+        callback(res);
+        res.end('');
+      } else {
+        res.statusCode = 200;
+        res.statusMessage = 'OK';
+        res.headers = {};
+        callback(res);
+        res.end('<rss />');
+      }
+      res.on('end', () => req.emit('close'));
+    });
+    return req;
+  });
+
+  // Default behavior still rejects HTTPS -> HTTP downgrade
+  await assert.rejects(safeFetch('https://feeds.example/old'), /HTTPS downgrade redirect rejected/);
+
+  // Public feed fetches upgrade the redirect target to HTTPS instead of downgrading
+  httpsCalls.length = 0;
+  const upgraded = await safeFetch('https://feeds.example/old', { upgradeHttpDowngrade: true });
+  assert.equal(await upgraded.text(), '<rss />');
+  assert.deepEqual(httpsCalls, ['https://feeds.example/old', 'https://feeds.example/new']);
+
+  // Upgrading to the exact same URL (self-loop) is still rejected
+  await assert.rejects(
+    safeFetch('https://feeds.example/self', { upgradeHttpDowngrade: true }),
+    /HTTPS downgrade redirect rejected/
+  );
 });

@@ -44,6 +44,8 @@ interface SafeFetchOptions {
   headers?: Record<string, string>;
   body?: string;
   allowAuthorization?: boolean;
+  /** For public unauthenticated fetches (e.g. RSS), upgrade HTTPS->HTTP redirects to HTTPS instead of failing. */
+  upgradeHttpDowngrade?: boolean;
   timeoutMs?: number;
   maxBytes?: number;
   truncateAtMaxBytes?: boolean;
@@ -156,7 +158,17 @@ export async function safeFetch(input: string, options: SafeFetchOptions = {}): 
     if (!location) throw new Error('Redirect missing destination');
     if (redirects === 5) throw new Error('Too many redirects');
     const next = new URL(location, resolved.url);
-    if (resolved.url.protocol === 'https:' && next.protocol !== 'https:') throw new Error('HTTPS downgrade redirect rejected');
+    if (resolved.url.protocol === 'https:' && next.protocol !== 'https:') {
+      if (options.upgradeHttpDowngrade && !options.allowAuthorization && next.protocol === 'http:') {
+        next.protocol = 'https:';
+        if (next.port === '80') next.port = '';
+        if (next.toString() === resolved.url.toString()) {
+          throw new Error('HTTPS downgrade redirect rejected');
+        }
+      } else {
+        throw new Error('HTTPS downgrade redirect rejected');
+      }
+    }
     target = next.toString();
   }
   throw new Error('Too many redirects');

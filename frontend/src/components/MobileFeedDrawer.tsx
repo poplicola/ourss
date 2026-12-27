@@ -16,6 +16,7 @@ import {
 } from '../store/useStore';
 import { feeds as feedsApi, folders as foldersApi, type FeedCadence } from '../lib/api';
 import { trackEvent } from '../lib/analytics';
+import { getFeedHealthIssue } from '../utils/feedHealth';
 import toast from 'react-hot-toast';
 
 interface MobileFeedDrawerProps {
@@ -289,6 +290,7 @@ export default function MobileFeedDrawer({ isOpen, onClose }: MobileFeedDrawerPr
       ? String(cadence).toUpperCase()
       : null;
     const feedTitle = subscription.title || subscription.feed.title;
+    const feedIssue = getFeedHealthIssue(subscription.feed);
 
     return (
       <div>
@@ -304,6 +306,16 @@ export default function MobileFeedDrawer({ isOpen, onClose }: MobileFeedDrawerPr
               {subscription.unreadCount ?? 0}
             </span>
             <span className="flex-1 min-w-0 text-[14px] leading-snug line-clamp-2">{feedTitle}</span>
+            {feedIssue && (
+              <span
+                className={`font-mono text-[10px] uppercase tracking-[0.06em] px-1.5 py-0.5 mt-[2px] border shrink-0 ${
+                  isSelected ? 'border-current text-canvas opacity-90' : 'border-signal text-signal'
+                }`}
+                title={[feedIssue.summary, feedIssue.lastSuccessLabel].filter(Boolean).join(' · ')}
+              >
+                {feedIssue.code}
+              </span>
+            )}
             {cadenceBadge && (
               <span
                 className={`font-mono text-[10px] uppercase tracking-[0.06em] px-1.5 py-0.5 mt-[2px] border shrink-0 ${

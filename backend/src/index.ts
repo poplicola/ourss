@@ -36,7 +36,7 @@ import exportRoutes from './routes/export';
 import adminRoutes from './routes/admin';
 import subscriptionRoutes from './routes/subscriptions';
 import collaborativeRoutes from './routes/collaborative';
-import { getDeepLinkConfig, isEmailConfigured, isLlmConfigured } from './services/settingsService';
+import { getDeepLinkConfig, getPublicAnalyticsConfig, isEmailConfigured, isLlmConfigured } from './services/settingsService';
 import {
   buildAndroidAssetLinks,
   buildAppleAppSiteAssociation,
@@ -241,11 +241,12 @@ app.get('/health', async (req, res) => {
 // Instance info endpoint (public, no auth required - must be before subscriptionRoutes)
 app.get('/api/instance', async (_req, res) => {
   try {
-    const [instance, userCount, emailConfigured, deepLinks] = await Promise.all([
+    const [instance, userCount, emailConfigured, deepLinks, analytics] = await Promise.all([
       prisma.instance.findFirst(),
       prisma.user.count(),
       isEmailConfigured().catch(() => false),
       getDeepLinkConfig().catch(() => null),
+      getPublicAnalyticsConfig().catch(() => null),
     ]);
 
     res.json({
@@ -257,6 +258,7 @@ app.get('/api/instance', async (_req, res) => {
       policy: communityPolicy,
       mobileSafetyConfigured,
       emailConfigured,
+      analytics,
       testflightUrl: deepLinks?.iosTestflightUrl || null,
       features: { digests: env.FEATURES.has('digests'), collab: env.FEATURES.has('collab') },
       registrationMode: (instance?.allowRegistration ?? env.ALLOW_REGISTRATION) ? 'invite' : 'closed',

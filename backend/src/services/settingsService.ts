@@ -204,6 +204,39 @@ export async function isUmamiConfigured(): Promise<boolean> {
   return enabled === 'true' && !!websiteId;
 }
 
+export interface PublicAnalyticsConfig {
+  websiteId: string;
+  scriptUrl: string;
+}
+
+/**
+ * Safe public Umami snippet configuration for web browsers only (never loaded
+ * inside native mobile shells). Returns null unless explicitly enabled with a
+ * valid website ID and an https:// or same-origin relative script URL.
+ */
+export async function getPublicAnalyticsConfig(): Promise<PublicAnalyticsConfig | null> {
+  const [enabled, rawWebsiteId, rawScriptUrl] = await Promise.all([
+    getSetting(SETTINGS.UMAMI_ENABLED),
+    getSetting(SETTINGS.UMAMI_WEBSITE_ID),
+    getSetting(SETTINGS.UMAMI_SCRIPT_URL),
+  ]);
+  if (enabled !== 'true') return null;
+  const websiteId = (rawWebsiteId || '').trim();
+  const scriptUrl = (rawScriptUrl || '').trim();
+  if (!websiteId || !/^[A-Za-z0-9_-]{8,128}$/.test(websiteId)) return null;
+  if (!scriptUrl || /[\u0000-\u0020"'<>\\]/.test(scriptUrl)) return null;
+  if (scriptUrl.startsWith('/') && !scriptUrl.startsWith('//')) {
+    return { websiteId, scriptUrl };
+  }
+  try {
+    const parsed = new URL(scriptUrl);
+    if (parsed.protocol !== 'https:' || parsed.username || parsed.password) return null;
+    return { websiteId, scriptUrl: parsed.toString() };
+  } catch {
+    return null;
+  }
+}
+
 export async function getEmailFeatureFlags(): Promise<EmailFeatureFlags> {
   const [tableEnabled, tableSchedule, onboardingEnabled, onboardingEnabledAt, activityEnabled] =
     await Promise.all([
