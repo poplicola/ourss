@@ -17,6 +17,6 @@
     "@capawesome/capacitor-tab-bar": "0.1.0"
   },
   "devDependencies": {
-    "@capacitor/cli": "^8.0.0"
+    "@capacitor/cli": "^8.7.2"
   }
 }
